@@ -1,3 +1,9 @@
+databases:
+  - name: careconnect-db
+    plan: free
+    databaseName: careconnect
+    user: careconnect
+
 services:
   - type: web
     name: careconnect
@@ -16,7 +22,9 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: careconnect-db
+          property: connectionString
       - key: GEMINI_API_KEY
         sync: false
       - key: FRONTEND_URL
