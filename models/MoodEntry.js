@@ -24,7 +24,7 @@ const MoodEntry = sequelize.define('MoodEntry', {
     }
   },
   mood_tags: {
-    type: DataTypes.ARRAY(DataTypes.STRING),
+    type: sequelize.getDialect() === 'sqlite' ? DataTypes.JSON : DataTypes.ARRAY(DataTypes.STRING),
     allowNull: true,
     defaultValue: []
   },
@@ -33,7 +33,7 @@ const MoodEntry = sequelize.define('MoodEntry', {
     allowNull: true
   },
   activities: {
-    type: DataTypes.ARRAY(DataTypes.STRING),
+    type: sequelize.getDialect() === 'sqlite' ? DataTypes.JSON : DataTypes.ARRAY(DataTypes.STRING),
     allowNull: true,
     defaultValue: []
   },

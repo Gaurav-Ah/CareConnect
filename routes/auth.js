@@ -3,6 +3,8 @@ const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
 const { User } = require('../models');
 const { authMiddleware } = require('../middleware/auth');
+const { getJwtSecret } = require('../config/env');
+const { sendPasswordResetEmail } = require('../services/emailService');
 
 const router = express.Router();
 
@@ -14,7 +16,7 @@ const generateToken = (user) => {
       email: user.email, 
       role: user.role 
     },
-    process.env.JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
 };
@@ -240,6 +242,89 @@ router.post('/refresh', authMiddleware, async (req, res) => {
   } catch (error) {
     console.error('Refresh token error:', error);
     res.status(500).json({ message: 'Error refreshing token' });
+  }
+});
+
+// Request password reset
+router.post('/forgot-password', [
+  body('email').isEmail().normalizeEmail().withMessage('Valid email is required')
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        message: 'Validation errors',
+        errors: errors.array()
+      });
+    }
+
+    const { email } = req.body;
+    const user = await User.findOne({ where: { email } });
+
+    if (user && user.is_active) {
+      const resetToken = jwt.sign(
+        { id: user.id, purpose: 'password_reset' },
+        getJwtSecret(),
+        { expiresIn: '30m' }
+      );
+      const baseUrl = process.env.FRONTEND_URL || `${req.protocol}://${req.get('host')}`;
+      const resetUrl = `${baseUrl.replace(/\/$/, '')}/forgotpass.html?token=${encodeURIComponent(resetToken)}`;
+
+      const result = await sendPasswordResetEmail(user.email, resetUrl);
+      if (!result.configured) {
+        return res.json({
+          message: 'Password reset email service is not configured on this server yet. Please contact support or configure SMTP settings.',
+          emailConfigured: false
+        });
+      }
+    }
+
+    res.json({
+      message: 'If an account with that email exists, a password reset link has been sent.',
+      emailConfigured: true
+    });
+  } catch (error) {
+    console.error('Forgot password error:', error);
+    res.status(500).json({ message: 'Error processing password reset request' });
+  }
+});
+
+// Reset password using token
+router.post('/reset-password', [
+  body('token').notEmpty().withMessage('Reset token is required'),
+  body('new_password').isLength({ min: 6 }).withMessage('New password must be at least 6 characters')
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        message: 'Validation errors',
+        errors: errors.array()
+      });
+    }
+
+    const { token, new_password } = req.body;
+    let decoded;
+    try {
+      decoded = jwt.verify(token, getJwtSecret());
+    } catch {
+      return res.status(400).json({ message: 'Invalid or expired reset token' });
+    }
+
+    if (decoded.purpose !== 'password_reset') {
+      return res.status(400).json({ message: 'Invalid reset token' });
+    }
+
+    const user = await User.findByPk(decoded.id);
+    if (!user || !user.is_active) {
+      return res.status(404).json({ message: 'User not found or inactive' });
+    }
+
+    await user.update({ password: new_password });
+    res.json({ message: 'Password has been reset successfully. You can now log in.' });
+  } catch (error) {
+    console.error('Reset password error:', error);
+    res.status(500).json({ message: 'Error resetting password' });
   }
 });
 

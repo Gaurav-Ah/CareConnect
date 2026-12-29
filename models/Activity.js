@@ -66,12 +66,12 @@ const Activity = sequelize.define('Activity', {
     allowNull: true
   },
   materials_needed: {
-    type: DataTypes.ARRAY(DataTypes.STRING),
+    type: sequelize.getDialect() === 'sqlite' ? DataTypes.JSON : DataTypes.ARRAY(DataTypes.STRING),
     allowNull: true,
     defaultValue: []
   },
   tags: {
-    type: DataTypes.ARRAY(DataTypes.STRING),
+    type: sequelize.getDialect() === 'sqlite' ? DataTypes.JSON : DataTypes.ARRAY(DataTypes.STRING),
     allowNull: true,
     defaultValue: []
   },

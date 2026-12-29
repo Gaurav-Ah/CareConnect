@@ -1,14 +1,16 @@
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const compression = require('compression');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const jwt = require('jsonwebtoken');
 const { createServer } = require('http');
 const { Server } = require('socket.io');
 require('dotenv').config();
 
-// Import routes
+const { getJwtSecret } = require('./config/env');
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
 const moodRoutes = require('./routes/mood');
@@ -17,59 +19,104 @@ const chatRoutes = require('./routes/chat');
 const activitiesRoutes = require('./routes/activities');
 const appointmentRoutes = require('./routes/appointments');
 
-// Import middleware
-const authMiddleware = require('./middleware/auth');
+const { authMiddleware } = require('./middleware/auth');
 const errorHandler = require('./middleware/errorHandler');
-
-// Import database
 const db = require('./models');
-
-// Import socket handlers
 const socketHandlers = require('./socket/handlers');
 
 const app = express();
 const server = createServer(app);
+const PORT = process.env.PORT || 5000;
+
+// Validate JWT secret on boot
+getJwtSecret();
+
+// Trust Render / reverse-proxy headers for accurate IP rate limiting
+app.set('trust proxy', 1);
+
+const allowedOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const corsOrigin = (origin, callback) => {
+  if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+    return callback(null, true);
+  }
+  return callback(new Error('Not allowed by CORS'));
+};
+
 const io = new Server(server, {
   cors: {
-    origin: process.env.FRONTEND_URL || "http://localhost:3000",
-    methods: ["GET", "POST"]
+    origin: corsOrigin,
+    methods: ['GET', 'POST'],
+    credentials: true
   }
 });
 
-const PORT = process.env.PORT || 5000;
+app.set('io', io);
 
-// Security middleware
-app.use(helmet());
+// Security middleware with CSP configured for CareConnect's CDNs & Socket.IO
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net', 'https://cdnjs.cloudflare.com'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.jsdelivr.net'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        connectSrc: ["'self'", 'ws:', 'wss:']
+      }
+    }
+  })
+);
 app.use(compression());
 
 // Rate limiting
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 requests per windowMs
-  message: 'Too many requests from this IP, please try again later.'
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many requests from this IP, please try again later.' }
 });
-app.use('/api/', limiter);
 
-// CORS configuration
-app.use(cors({
-  origin: process.env.FRONTEND_URL || "http://localhost:3000",
-  credentials: true
-}));
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many authentication attempts. Please try again in 15 minutes.' }
+});
 
-// Body parsing middleware
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use('/api/', apiLimiter);
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
 
-// Logging
-app.use(morgan('combined'));
+app.use(cors({ origin: corsOrigin, credentials: true }));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 // Health check endpoint
-app.get('/health', (req, res) => {
-  res.status(200).json({ 
-    status: 'OK', 
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime()
-  });
+app.get('/health', async (req, res) => {
+  try {
+    await db.sequelize.authenticate();
+    res.status(200).json({
+      status: 'OK',
+      database: 'connected',
+      timestamp: new Date().toISOString(),
+      uptime: process.uptime()
+    });
+  } catch (err) {
+    res.status(503).json({
+      status: 'DEGRADED',
+      database: 'disconnected',
+      timestamp: new Date().toISOString()
+    });
+  }
 });
 
 // API Routes
@@ -81,53 +128,55 @@ app.use('/api/chat', authMiddleware, chatRoutes);
 app.use('/api/activities', authMiddleware, activitiesRoutes);
 app.use('/api/appointments', authMiddleware, appointmentRoutes);
 
-// Socket.IO connection handling
+// Serve static frontend from /public
+const publicDir = path.join(__dirname, 'public');
+app.use(express.static(publicDir, { maxAge: process.env.NODE_ENV === 'production' ? '1d' : 0 }));
+
+// Socket.IO JWT auth
 io.use((socket, next) => {
-  const token = socket.handshake.auth.token;
+  const token = socket.handshake.auth?.token;
   if (!token) {
     return next(new Error('Authentication error'));
   }
-  
-  const jwt = require('jsonwebtoken');
+
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, getJwtSecret());
     socket.userId = decoded.id;
     socket.userRole = decoded.role;
     next();
-  } catch (err) {
+  } catch {
     next(new Error('Authentication error'));
   }
 });
 
 io.on('connection', (socket) => {
-  console.log(`User ${socket.userId} connected`);
   socketHandlers(io, socket);
 });
 
 // Error handling middleware
 app.use(errorHandler);
 
-// 404 handler
-app.use('*', (req, res) => {
-  res.status(404).json({ message: 'Route not found' });
+// 404 handler: JSON for API routes, custom 404 page for browser routes
+app.use('/api/*', (req, res) => {
+  res.status(404).json({ message: 'API route not found' });
 });
 
-// Database connection and server start
+app.use((req, res) => {
+  res.status(404).sendFile(path.join(publicDir, '404.html'));
+});
+
 async function startServer() {
   try {
     await db.sequelize.authenticate();
     console.log('Database connection established successfully.');
-    
-    // Sync database (create tables if they don't exist)
-    if (process.env.NODE_ENV !== 'production') {
-      await db.sequelize.sync({ alter: true });
+
+    if (process.env.DB_SYNC === 'true' || process.env.NODE_ENV !== 'production') {
+      await db.sequelize.sync({ alter: process.env.NODE_ENV !== 'production' });
       console.log('Database synchronized.');
     }
-    
+
     server.listen(PORT, () => {
-      console.log(`🚀 CareConnect Backend Server running on port ${PORT}`);
-      console.log(`📊 Health check available at http://localhost:${PORT}/health`);
-      console.log(`🔗 Socket.IO server ready for real-time connections`);
+      console.log(`CareConnect server running on port ${PORT}`);
     });
   } catch (error) {
     console.error('Unable to start server:', error);
@@ -135,6 +184,8 @@ async function startServer() {
   }
 }
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
 
-module.exports = { app, io };
+module.exports = { app, server, io };

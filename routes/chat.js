@@ -1,7 +1,8 @@
 const express = require('express');
 const { body, validationResult } = require('express-validator');
-const { ChatMessage, User, UserConnection } = require('../models');
+const { ChatMessage, User } = require('../models');
 const { Op } = require('sequelize');
+const { generateSupportReply } = require('../services/geminiService');
 
 const router = express.Router();
 
@@ -105,6 +106,56 @@ router.post('/send', [
   }
 });
 
+// Send message to CareConnect AI and get a Gemini-powered response
+router.post('/ai', [
+  body('message').trim().notEmpty().withMessage('Message content is required').isLength({ max: 2000 })
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ message: 'Validation errors', errors: errors.array() });
+    }
+
+    const userText = req.body.message.trim();
+    const recentHistory = await ChatMessage.findAll({
+      where: {
+        is_ai_chat: true,
+        [Op.or]: [{ sender_id: req.user.id }, { recipient_id: req.user.id }]
+      },
+      order: [['created_at', 'DESC']],
+      limit: 8
+    });
+
+    const userMessage = await ChatMessage.create({
+      sender_id: req.user.id,
+      recipient_id: null,
+      message: userText,
+      message_type: 'text',
+      is_ai_chat: true
+    });
+
+    const { reply, provider } = await generateSupportReply(userText, recentHistory.reverse());
+
+    const aiMessage = await ChatMessage.create({
+      sender_id: null,
+      recipient_id: req.user.id,
+      message: reply,
+      message_type: 'ai_response',
+      is_ai_chat: true,
+      ai_context: { provider }
+    });
+
+    res.status(201).json({
+      userMessage,
+      aiMessage,
+      provider
+    });
+  } catch (error) {
+    console.error('AI chat error:', error);
+    res.status(500).json({ message: 'Error generating AI response' });
+  }
+});
+
 // Get conversation between two users
 router.get('/conversation/:userId', async (req, res) => {
   try {
@@ -135,7 +186,8 @@ router.get('/conversation/:userId', async (req, res) => {
       ],
       limit: parseInt(limit),
       offset: parseInt(offset),
-      order: [['created_at', 'DESC']]
+      order: [['created_at', 'DESC']],
+      limit: 200
     });
 
     // Mark messages as read
@@ -184,7 +236,8 @@ router.get('/ai-chat', async (req, res) => {
       },
       limit: parseInt(limit),
       offset: parseInt(offset),
-      order: [['created_at', 'DESC']]
+      order: [['created_at', 'DESC']],
+      limit: 200
     });
 
     res.json({
@@ -222,7 +275,8 @@ router.get('/room/:roomName', async (req, res) => {
       ],
       limit: parseInt(limit),
       offset: parseInt(offset),
-      order: [['created_at', 'DESC']]
+      order: [['created_at', 'DESC']],
+      limit: 200
     });
 
     res.json({
@@ -265,7 +319,8 @@ router.get('/conversations', async (req, res) => {
           attributes: ['id', 'first_name', 'last_name', 'profile_picture']
         }
       ],
-      order: [['created_at', 'DESC']]
+      order: [['created_at', 'DESC']],
+      limit: 200
     });
 
     // Group by conversation partner and get the latest message for each
@@ -331,6 +386,16 @@ router.delete('/:messageId', async (req, res) => {
       return res.status(404).json({ message: 'Message not found' });
     }
 
+    const isParticipant =
+      message.sender_id === req.user.id ||
+      message.recipient_id === req.user.id ||
+      Boolean(message.chat_room) ||
+      ['admin', 'therapist'].includes(req.user.role);
+
+    if (!isParticipant) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     // Only sender or admin can delete
     if (message.sender_id !== req.user.id && !['admin'].includes(req.user.role)) {
       return res.status(403).json({ message: 'You can only delete your own messages' });
@@ -371,6 +436,16 @@ router.post('/:messageId/flag', [
 
     if (!message) {
       return res.status(404).json({ message: 'Message not found' });
+    }
+
+    const isParticipant =
+      message.sender_id === req.user.id ||
+      message.recipient_id === req.user.id ||
+      Boolean(message.chat_room) ||
+      ['admin', 'therapist'].includes(req.user.role);
+
+    if (!isParticipant) {
+      return res.status(403).json({ message: 'Access denied' });
     }
 
     await message.update({

@@ -141,7 +141,7 @@ router.get('/', async (req, res) => {
 });
 
 // Get mood entry by ID
-router.get('/:id', requireOwnershipOrRole('therapist', 'admin'), async (req, res) => {
+router.get('/:id', async (req, res) => {
   try {
     const moodEntry = await MoodEntry.findByPk(req.params.id, {
       include: [{
@@ -153,6 +153,10 @@ router.get('/:id', requireOwnershipOrRole('therapist', 'admin'), async (req, res
 
     if (!moodEntry) {
       return res.status(404).json({ message: 'Mood entry not found' });
+    }
+
+    if (moodEntry.user_id !== req.user.id && !['therapist', 'admin'].includes(req.user.role)) {
+      return res.status(403).json({ message: 'Access denied' });
     }
 
     res.json({ moodEntry });

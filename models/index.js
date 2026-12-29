@@ -49,6 +49,8 @@ User.belongsToMany(User, {
   foreignKey: 'user_id',
   otherKey: 'connected_user_id'
 });
+UserConnection.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
+UserConnection.belongsTo(User, { foreignKey: 'connected_user_id', as: 'connected_user' });
 
 const db = {
   sequelize,

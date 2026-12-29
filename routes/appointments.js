@@ -1,6 +1,6 @@
 const express = require('express');
 const { body, validationResult } = require('express-validator');
-const { Appointment, User } = require('../models');
+const { Appointment, User, sequelize } = require('../models');
 const { requireRole, requireOwnershipOrRole } = require('../middleware/auth');
 const { Op } = require('sequelize');
 const moment = require('moment');
@@ -49,8 +49,10 @@ router.post('/', [
       return res.status(404).json({ message: 'Therapist not found' });
     }
 
-    // Check for scheduling conflicts
-    const appointmentEnd = moment(appointment_date).add(duration_minutes, 'minutes');
+    // Check for scheduling conflicts using PostgreSQL-compatible interval arithmetic
+    const requestedStart = new Date(appointment_date);
+    const appointmentEnd = moment(requestedStart).add(duration_minutes, 'minutes').toDate();
+    const escapedStart = sequelize.escape(requestedStart.toISOString());
     const conflictingAppointment = await Appointment.findOne({
       where: {
         therapist_id,
@@ -58,15 +60,13 @@ router.post('/', [
         [Op.or]: [
           {
             appointment_date: {
-              [Op.between]: [appointment_date, appointmentEnd.toDate()]
+              [Op.between]: [requestedStart, appointmentEnd]
             }
           },
           {
             [Op.and]: [
-              { appointment_date: { [Op.lte]: appointment_date } },
-              {
-                [Op.literal]: `appointment_date + INTERVAL duration_minutes MINUTE > '${moment(appointment_date).format('YYYY-MM-DD HH:mm:ss')}'`
-              }
+              { appointment_date: { [Op.lte]: requestedStart } },
+              sequelize.literal(`appointment_date + (duration_minutes * INTERVAL '1 minute') > ${escapedStart}`)
             ]
           }
         ]

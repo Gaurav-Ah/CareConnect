@@ -9,7 +9,7 @@ const ChatMessage = sequelize.define('ChatMessage', {
   },
   sender_id: {
     type: DataTypes.UUID,
-    allowNull: false,
+    allowNull: true, // null for AI assistant responses
     references: {
       model: 'users',
       key: 'id'

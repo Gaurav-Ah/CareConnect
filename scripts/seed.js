@@ -1,15 +1,14 @@
 const { User, Activity, MoodEntry, JournalEntry } = require('../models');
-const bcrypt = require('bcryptjs');
 
 async function seed() {
   try {
     console.log('🌱 Starting database seeding...');
-    
-    // Create sample users
-    const users = await User.bulkCreate([
+
+    // Passwords are plain text here because User beforeCreate hook hashes them once
+    const seedUsers = [
       {
         email: 'admin@careconnect.com',
-        password: await bcrypt.hash('admin123', 12),
+        password: process.env.SEED_ADMIN_PASSWORD || 'admin123',
         first_name: 'Admin',
         last_name: 'User',
         role: 'admin',
@@ -17,7 +16,7 @@ async function seed() {
       },
       {
         email: 'therapist@careconnect.com',
-        password: await bcrypt.hash('therapist123', 12),
+        password: process.env.SEED_THERAPIST_PASSWORD || 'therapist123',
         first_name: 'Dr. Sarah',
         last_name: 'Johnson',
         role: 'therapist',
@@ -26,7 +25,7 @@ async function seed() {
       },
       {
         email: 'volunteer@careconnect.com',
-        password: await bcrypt.hash('volunteer123', 12),
+        password: process.env.SEED_VOLUNTEER_PASSWORD || 'volunteer123',
         first_name: 'Mike',
         last_name: 'Wilson',
         role: 'volunteer',
@@ -35,13 +34,22 @@ async function seed() {
       },
       {
         email: 'patient@careconnect.com',
-        password: await bcrypt.hash('patient123', 12),
+        password: process.env.SEED_PATIENT_PASSWORD || 'patient123',
         first_name: 'Emily',
         last_name: 'Davis',
         role: 'patient',
         is_verified: true
       }
-    ], { individualHooks: true });
+    ];
+
+    const users = [];
+    for (const userData of seedUsers) {
+      const [user] = await User.findOrCreate({
+        where: { email: userData.email },
+        defaults: userData
+      });
+      users.push(user);
+    }
 
     console.log('✅ Sample users created');
 

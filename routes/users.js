@@ -23,14 +23,17 @@ router.get('/', async (req, res) => {
       const { Op } = require('sequelize');
       whereClause[Op.or] = [
         { first_name: { [Op.iLike]: `%${search}%` } },
-        { last_name: { [Op.iLike]: `%${search}%` } },
-        { email: { [Op.iLike]: `%${search}%` } }
+        { last_name: { [Op.iLike]: `%${search}%` } }
       ];
     }
 
+    const attributes = req.user.role === 'admin'
+      ? ['id', 'first_name', 'last_name', 'email', 'role', 'profile_picture', 'bio', 'created_at']
+      : ['id', 'first_name', 'last_name', 'role', 'profile_picture', 'bio', 'created_at'];
+
     const users = await User.findAndCountAll({
       where: whereClause,
-      attributes: ['id', 'first_name', 'last_name', 'email', 'role', 'profile_picture', 'bio', 'created_at'],
+      attributes,
       limit: parseInt(limit),
       offset: parseInt(offset),
       order: [['created_at', 'DESC']]
@@ -54,9 +57,12 @@ router.get('/', async (req, res) => {
 // Get user by ID
 router.get('/:id', async (req, res) => {
   try {
-    const user = await User.findByPk(req.params.id, {
-      attributes: ['id', 'first_name', 'last_name', 'email', 'role', 'profile_picture', 'bio', 'created_at']
-    });
+    const canSeeEmail = req.user.role === 'admin' || req.user.id === req.params.id;
+    const attributes = canSeeEmail
+      ? ['id', 'first_name', 'last_name', 'email', 'role', 'profile_picture', 'bio', 'created_at']
+      : ['id', 'first_name', 'last_name', 'role', 'profile_picture', 'bio', 'created_at'];
+
+    const user = await User.findByPk(req.params.id, { attributes });
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });

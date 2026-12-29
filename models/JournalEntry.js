@@ -43,7 +43,7 @@ const JournalEntry = sequelize.define('JournalEntry', {
     }
   },
   tags: {
-    type: DataTypes.ARRAY(DataTypes.STRING),
+    type: sequelize.getDialect() === 'sqlite' ? DataTypes.JSON : DataTypes.ARRAY(DataTypes.STRING),
     allowNull: true,
     defaultValue: []
   },
