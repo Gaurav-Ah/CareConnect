@@ -171,8 +171,53 @@ async function startServer() {
     console.log('Database connection established successfully.');
 
     if (process.env.DB_SYNC === 'true' || process.env.NODE_ENV !== 'production') {
-      await db.sequelize.sync({ alter: process.env.NODE_ENV !== 'production' });
+      const useAlter = process.env.NODE_ENV !== 'production' && db.sequelize.getDialect() !== 'sqlite';
+      await db.sequelize.sync({ alter: useAlter });
       console.log('Database synchronized.');
+
+      const userCount = await db.User.count();
+      if (userCount === 0) {
+        await db.User.bulkCreate(
+          [
+            {
+              email: 'admin@careconnect.com',
+              password: process.env.SEED_ADMIN_PASSWORD || 'admin123',
+              first_name: 'Admin',
+              last_name: 'User',
+              role: 'admin',
+              is_verified: true
+            },
+            {
+              email: 'therapist@careconnect.com',
+              password: process.env.SEED_THERAPIST_PASSWORD || 'therapist123',
+              first_name: 'Dr. Sarah',
+              last_name: 'Johnson',
+              role: 'therapist',
+              is_verified: true,
+              bio: 'Licensed clinical psychologist specializing in anxiety and depression.'
+            },
+            {
+              email: 'volunteer@careconnect.com',
+              password: process.env.SEED_VOLUNTEER_PASSWORD || 'volunteer123',
+              first_name: 'Mike',
+              last_name: 'Wilson',
+              role: 'volunteer',
+              is_verified: true,
+              bio: 'Passionate about helping others through creative activities.'
+            },
+            {
+              email: 'patient@careconnect.com',
+              password: process.env.SEED_PATIENT_PASSWORD || 'patient123',
+              first_name: 'Emily',
+              last_name: 'Davis',
+              role: 'patient',
+              is_verified: true
+            }
+          ],
+          { individualHooks: true }
+        );
+        console.log('Seeded initial CareConnect demo accounts.');
+      }
     }
 
     server.listen(PORT, () => {
